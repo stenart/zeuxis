@@ -160,6 +160,50 @@ fn packaged_dialogs_install_and_uninstall() -> Result<()> {
             );
             let class: Vec<_> = "Zeuxis.SettingsHost".encode_utf16().chain([0]).collect();
             until(|| unsafe { !FindWindowW(class.as_ptr(), null()).is_null() })?;
+            let form_class: Vec<_> = "Zeuxis.Preferences".encode_utf16().chain([0]).collect();
+            let pane_class: Vec<_> = "Zeuxis.Preferences.Page"
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            until(|| unsafe {
+                let form = FindWindowW(form_class.as_ptr(), null());
+                if form.is_null() {
+                    return false;
+                }
+                let pane = FindWindowExW(form, null_mut(), pane_class.as_ptr(), null());
+                !pane.is_null()
+                    && SendMessageW(GetDlgItem(pane, 705), CB_GETCURSEL, 0, 0) > 0
+                    && SendMessageW(GetDlgItem(pane, 706), WM_GETTEXTLENGTH, 0, 0) > 0
+            })?;
+            until(|| {
+                fs::read_to_string(local.join(dist::SEEN_RELEASE))
+                    .is_ok_and(|v| v == env!("CARGO_PKG_VERSION"))
+            })?;
+            // A subsequent Settings launch starts on General even though the
+            // successful upgrade remains recorded in install.json.
+            let mut next = Command::new(root.join("zeuxis.exe"))
+                .arg("settings")
+                .spawn()?;
+            until(|| unsafe {
+                let mut form = null_mut();
+                loop {
+                    form = FindWindowExW(null_mut(), form, form_class.as_ptr(), null());
+                    if form.is_null() {
+                        return false;
+                    }
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(form, &mut pid);
+                    if pid == next.id() {
+                        let pane = FindWindowExW(form, null_mut(), pane_class.as_ptr(), null());
+                        if pane.is_null() || GetDlgItem(pane, 201).is_null() {
+                            return false;
+                        }
+                        PostMessageW(form, WM_CLOSE, 0, 0);
+                        return true;
+                    }
+                }
+            })?;
+            until(|| next.try_wait().ok().flatten().is_some())?;
             drive(&uninstall, true, false, true, false)?;
             assert!(uninstall.exists());
         }

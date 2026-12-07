@@ -229,6 +229,7 @@ pub fn uninstall(p: &Paths, keep: bool) -> Result<()> {
         }
     }
     remove(&p.local.join("updates.json"))?;
+    remove(&p.local.join(zeuxis_distribution::SEEN_RELEASE))?;
     remove(&p.local.join("Zeuxis-Update.exe"))?;
     if !keep {
         for (dir, names) in [

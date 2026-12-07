@@ -47,7 +47,8 @@ const WORKFLOWS: usize = 6;
 const DESTINATIONS: usize = 7;
 const MUTED_LABEL: isize = 1;
 const ABOUT: usize = 8;
-const PAGES: [&str; 9] = [
+const CHANGELOG: usize = 9;
+const PAGES: [&str; 10] = [
     "General",
     "Capture & overlay",
     "Shortcuts",
@@ -57,9 +58,10 @@ const PAGES: [&str; 9] = [
     "Workflows",
     "Destinations",
     "About & licenses",
+    "Changelog",
 ];
-const GLYPHS: [u16; 9] = [
-    0xe713, 0xe722, 0xe765, 0xe91b, 0xe77f, 0xe8a5, 0xe8b1, 0xe838, 0xe946,
+const GLYPHS: [u16; 10] = [
+    0xe713, 0xe722, 0xe765, 0xe91b, 0xe77f, 0xe8a5, 0xe8b1, 0xe838, 0xe946, 0xe81c,
 ];
 pub fn appearance_message() -> u32 {
     static MSG: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -469,9 +471,12 @@ fn position(h: HWND, x: i32, y: i32, w: i32, height: i32) {
 }
 impl Form {
     pub fn new(s: &Settings) -> Result<Self> {
-        Self::with_installation(s, zeuxis_distribution::managed())
+        Self::with_installation(s, zeuxis_distribution::managed(), GENERAL)
     }
-    fn with_installation(s: &Settings, managed: bool) -> Result<Self> {
+    pub fn changelog(s: &Settings) -> Result<Self> {
+        Self::with_installation(s, true, CHANGELOG)
+    }
+    fn with_installation(s: &Settings, managed: bool, page: usize) -> Result<Self> {
         let dpi = unsafe { GetDpiForSystem().max(96) } as i32;
         let mut width = 880 * dpi / 96;
         let mut height = 710 * dpi / 96;
@@ -533,7 +538,7 @@ impl Form {
             heading,
             icons,
             fields: vec![],
-            page: GENERAL,
+            page,
             scroll: Default::default(),
             profile: 0,
             output: 0,
@@ -548,7 +553,7 @@ impl Form {
         unsafe {
             ShowWindow(h, SW_SHOW);
             SetForegroundWindow(h);
-            SetFocus(f.sidebar[0]);
+            SetFocus(f.sidebar[page]);
         }
         Ok(f)
     }
@@ -923,6 +928,19 @@ impl Form {
                     }
                 } else {
                     self.note("Automatic updates require an installed copy of Zeuxis.")?;
+                }
+            }
+            CHANGELOG => {
+                use crate::changelog;
+                if let Some(current) = changelog::current() {
+                    self.row_label("Release")?;
+                    let versions = std::iter::once(tr("All releases"))
+                        .chain(changelog::RELEASES.iter().map(|(v, _)| changelog::label(v)))
+                        .collect::<Vec<_>>();
+                    self.options(705, &versions, current + 1, [410, 1000])?;
+                    self.read_only(706, &changelog::changes(current))?;
+                } else {
+                    self.note("Release history is unavailable for this build.")?;
                 }
             }
             ABOUT => {
@@ -1537,7 +1555,7 @@ impl Form {
                     }
                 }
             }
-            ABOUT => (),
+            ABOUT | CHANGELOG => (),
             _ => unreachable!(),
         }
         Ok(d)
@@ -1746,6 +1764,15 @@ impl Form {
             let value = value.replace("\r\n", "\n").replace('\n', "\r\n");
             unsafe {
                 SetWindowTextW(self.field(704), wide(value).as_ptr());
+            }
+            return Ok(());
+        }
+        if id == 705 && n == CBN_SELCHANGE {
+            unsafe {
+                SetWindowTextW(
+                    self.field(706),
+                    wide(crate::changelog::selection(self.idx(705))).as_ptr(),
+                );
             }
             return Ok(());
         }

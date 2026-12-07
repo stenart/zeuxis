@@ -7,6 +7,49 @@ use std::{collections::BTreeMap, env, fmt::Write as _, fs, path::PathBuf};
 
 #[path = "build_support/about.rs"]
 mod about;
+#[path = "build_support/changelog.rs"]
+mod changelog;
+
+fn release_notes() {
+    use std::{path::Path, process::Command};
+    // Tags can change without moving HEAD, including in a linked worktree.
+    for name in ["HEAD", "refs/tags", "packed-refs", "shallow"] {
+        if let Ok(out) = Command::new("git")
+            .args(["rev-parse", "--git-path", name])
+            .output()
+            && out.status.success()
+        {
+            let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            if path.exists() {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+        }
+    }
+    println!("cargo:rerun-if-env-changed=GITHUB_REF_TYPE");
+    let version = env!("CARGO_PKG_VERSION");
+    let releases = changelog::generate(Path::new("."), version).unwrap_or_else(|e| {
+        if env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag") {
+            panic!("Cannot build tagged release without its changelog: {e:#}");
+        }
+        println!("cargo:warning=Release history unavailable: {e}");
+        Vec::new()
+    });
+    let mut source = String::from("&[\n");
+    for release in releases {
+        writeln!(
+            &mut source,
+            "({:?}, &{:?}),",
+            release.version, release.changes
+        )
+        .unwrap();
+    }
+    source.push(']');
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("changelog.rs"),
+        source,
+    )
+    .unwrap();
+}
 
 fn translations() {
     mf2_build::run();
@@ -71,6 +114,7 @@ fn sdk(variable: &str, tool: &str, header: &str) -> PathBuf {
 }
 
 fn main() {
+    release_notes();
     translations();
     println!("cargo:rerun-if-changed=native/zeuxis.ico");
     let mut resources = winresource::WindowsResource::new();

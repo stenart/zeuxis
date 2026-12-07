@@ -2669,6 +2669,7 @@ dependencies = [
  "base64",
  "brotli",
  "ring",
+ "semver",
  "serde_json",
  "tempfile",
  "zeuxis-distribution",

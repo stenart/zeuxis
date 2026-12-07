@@ -7,6 +7,7 @@
 mf2::include_generated!();
 mod about;
 mod capture;
+mod changelog;
 #[cfg(test)]
 mod clipboard_tests;
 mod codec;

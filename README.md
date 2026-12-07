@@ -91,6 +91,19 @@ Installed release builds check GitHub for stable releases once a day while the t
 
 **About & licenses** shows the installed build, matching source link for release builds, and the bundled MPL-2.0 and third-party notices. These texts are available offline.
 
+After an upgrade, the next tray or Settings launch opens **Settings → Changelog** once with the installed version selected. Reopen the page to select an earlier version or choose **All releases** for the full history. The notes are included in the executable and work offline.
+
+### Generating the changelog
+
+Write each commit subject as a short description of the change. Run the generator from the root of a full Git checkout. Add `--current` to export just the workspace version.
+
+```powershell
+cargo run --locked -p zeuxis-pack -- changelog
+cargo run --locked -p zeuxis-pack -- changelog --current
+```
+
+Stable `vMAJOR.MINOR.PATCH` tags on the release branch mark each release boundary. Each section lists the non-merge commit subjects introduced since the previous tag, including commits from merged branches. Before the first tag, the workspace version covers the full history. After a tag, new commits appear under **Unreleased** until the workspace version advances. Tagged builds publish the current section as the GitHub release description and attach the complete `CHANGELOG.md`.
+
 ## Packaging a Windows release
 
 Use the x64 developer shell and static codec SDKs described above, with `rust-docs` installed for the Rust standard library notices. Set `SEVENZIP` to the 7-Zip executable if `7z` is unavailable on `PATH`.

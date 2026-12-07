@@ -337,11 +337,16 @@ fn run_with_updates(
             }
         }
         TASKBAR_CREATED.get_or_init(|| RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
-        let mut form = if only_settings {
-            Some(Form::new(&settings)?)
-        } else {
-            None
-        };
+        let mut form = None;
+        if let Err(e) = crate::changelog::after_update(|| {
+            form = Some(Form::changelog(&settings)?);
+            Ok(())
+        }) {
+            eprintln!("Opening release notes: {e:#}");
+        }
+        if only_settings && form.is_none() {
+            form = Some(Form::new(&settings)?);
+        }
         let mut worker: Option<Worker> = None;
         let mut busy = false;
         let mut updates = make_updates(h);

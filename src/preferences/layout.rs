@@ -164,8 +164,15 @@ impl PageLayout {
             GetClientRect(self.form, &mut r);
             let side =
                 (self.sidebar_label_width + p(64)).clamp(p(160), (r.right * 29 / 100).max(p(160)));
+            let spacing = p(44).min((r.bottom - p(16)) / self.sidebar.len() as i32);
             for (i, item) in self.sidebar.iter().enumerate() {
-                position(*item, p(8), p(16 + i as i32 * 44), side - p(16), p(39));
+                position(
+                    *item,
+                    p(8),
+                    p(16) + i as i32 * spacing,
+                    side - p(16),
+                    spacing - p(5),
+                );
             }
             let x = side + p(15);
             let width = (r.right - x - p(18)).max(1);
@@ -251,7 +258,7 @@ impl PageLayout {
                 let right = width * right / 1000 - if right < 1000 { gap - gap / 2 } else { 0 };
                 let height = if field.id == 701 {
                     p(146)
-                } else if field.id == 704 {
+                } else if matches!(field.id, 704 | 706) {
                     p(259)
                 } else if field.label && (field.wrapped || row.len() == 1 || stacked) {
                     text_extent(dc, field.h, (right - left).max(1), DT_WORDBREAK)

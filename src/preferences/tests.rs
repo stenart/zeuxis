@@ -113,7 +113,7 @@ fn live_resize_destinations_and_dirty_state() -> Result<()> {
     // A user can customize tasks independently of a preset and grant consent
     // in any order. Navigating through these pages must preserve both.
     settings.profiles[0].clipboard_losses = vec![LOSSES[3], LOSSES[0]];
-    let mut form = Form::with_installation(&settings, true)?;
+    let mut form = Form::with_installation(&settings, true, GENERAL)?;
     let h = form.window.0;
     let pane = form.content;
     pump(&mut form)?;
@@ -139,7 +139,7 @@ fn live_resize_destinations_and_dirty_state() -> Result<()> {
             let b = bounds(field.h, pane);
             let expected = match field.id {
                 701 => scaled(h, 146),
-                704 => scaled(h, 259),
+                704 | 706 => scaled(h, 259),
                 _ => row_height,
             };
             assert_eq!(b.bottom - b.top, expected, "height of field {}", field.id);
@@ -179,7 +179,20 @@ fn live_resize_destinations_and_dirty_state() -> Result<()> {
         }
     }
 
-    assert_eq!(form.page, ABOUT);
+    assert_eq!(form.page, CHANGELOG);
+    if let Some(i) = crate::changelog::current() {
+        assert_eq!(form.idx(705), i + 1);
+        assert_eq!(form.val(706), crate::changelog::changes(i));
+        let other = crate::changelog::RELEASES.len() - 1;
+        select(&mut form, 705, other + 1)?;
+        assert_eq!(form.val(706), crate::changelog::changes(other));
+        select(&mut form, 705, 0)?;
+        assert!(
+            form.val(706)
+                .contains(&crate::changelog::label(env!("CARGO_PKG_VERSION")))
+        );
+        accepts(&form, false);
+    }
     click(&mut form, h, NAV + GENERAL)?;
     assert_eq!(form.idx(205), 2);
     for i in 0..4 {

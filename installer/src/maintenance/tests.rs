@@ -31,11 +31,8 @@ fn shortcuts_registration_upgrade_recovery_and_removal() -> Result<()> {
         let lock = p.lock()?;
         assert!(p.lock().is_err());
         fs::create_dir_all(&p.roaming)?;
-        let mut s = Installation {
-            product: "Zeuxis".into(),
-            version: "1.0.0".parse()?,
-            shortcuts: flags,
-        };
+        let mut s = Installation::new("1.0.0".parse()?, flags, None);
+        assert!(s.upgraded_from.is_none());
         install(&p, b"old", b"stub", &s)?;
         install(&p, b"old", b"stub", &s)?;
         let reg = CURRENT_USER.open(&p.registry)?;
@@ -73,7 +70,7 @@ fn shortcuts_registration_upgrade_recovery_and_removal() -> Result<()> {
         fs::write(p.root.join("zeuxis.exe"), b"partial")?;
         recover(&p)?;
         assert_eq!(fs::read(p.root.join("zeuxis.exe"))?, b"old");
-        s.version = "1.1.0".parse()?;
+        s = Installation::new("1.1.0".parse()?, flags, Some(&s));
         // Deny replacement of the second executable after the app has been staged.
         use std::os::windows::fs::OpenOptionsExt;
         let held = fs::OpenOptions::new()
@@ -83,15 +80,28 @@ fn shortcuts_registration_upgrade_recovery_and_removal() -> Result<()> {
         assert!(install(&p, b"new", b"stub2", &s).is_err());
         assert_eq!(fs::read(p.root.join("zeuxis.exe"))?, b"old");
         assert_eq!(reg.get_string("DisplayVersion")?, "1.0.0");
+        assert!(
+            Installation::read(&p.root)?
+                .unwrap()
+                .upgraded_from
+                .is_none()
+        );
         assert!(!stage.exists());
         drop(held);
         install(&p, b"new", b"stub2", &s)?;
         assert_eq!(reg.get_string("DisplayVersion")?, "1.1.0");
+        assert_eq!(
+            Installation::read(&p.root)?.unwrap().upgraded_from,
+            Some("1.0.0".parse()?)
+        );
+        assert_eq!(Installation::new(s.version.clone(), flags, Some(&s)), s);
+        fs::write(p.local.join(zeuxis_distribution::SEEN_RELEASE), "1.1.0")?;
         drop(reg);
         let keep = index % 2 == 0;
         uninstall(&p, keep)?;
         drop(lock);
         assert_eq!(p.local.join("capture-counter").exists(), keep);
+        assert!(!p.local.join(zeuxis_distribution::SEEN_RELEASE).exists());
         assert_eq!(p.roaming.join("settings.json").exists(), keep);
         assert!(CURRENT_USER.open(&p.registry).is_err());
         assert!(p.links.iter().all(|l| !l.exists()));

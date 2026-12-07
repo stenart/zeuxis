@@ -60,6 +60,8 @@ ring = "0.17"
 base64 = "0.23"
 
 [build-dependencies]
+anyhow = "1"
+semver = "1"
 brotli = "9"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cc = "1"

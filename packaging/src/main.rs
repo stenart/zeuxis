@@ -3,6 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#[path = "../../build_support/changelog.rs"]
+mod changelog;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::{
@@ -183,10 +185,43 @@ fn sign(dir: &Path) -> Result<()> {
     fs::write(dir.join(SIGNATURE), sig.as_ref())?;
     Ok(())
 }
+fn print_changelog(current_only: bool) -> Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    for release in changelog::generate(Path::new("."), current)? {
+        if current_only && release.version != current {
+            continue;
+        }
+        let title = if release.version == "Unreleased" {
+            release.version
+        } else {
+            format!("Zeuxis {}", release.version)
+        };
+        writeln!(out, "## {title}\n")?;
+        if release.changes.is_empty() {
+            writeln!(out, "No changes recorded for this release.")?;
+        }
+        for subject in release.changes {
+            // Commit subjects are plain text, including brackets, HTML and backticks.
+            write!(out, "- ")?;
+            for c in subject.chars() {
+                if c.is_ascii_punctuation() {
+                    write!(out, "\\")?;
+                }
+                write!(out, "{c}")?;
+            }
+            writeln!(out)?;
+        }
+        writeln!(out)?;
+    }
+    Ok(out.flush()?)
+}
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [] => package(),
+        [op] if op == "changelog" => print_changelog(false),
+        [op, scope] if op == "changelog" && scope == "--current" => print_changelog(true),
         [op, path] if op == "sign" => sign(Path::new(path)),
         [op, path] if op == "keygen" => {
             let der = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
@@ -201,6 +236,8 @@ fn main() -> Result<()> {
             println!("Public key: {}", STANDARD.encode(key.public_key().as_ref()));
             Ok(())
         }
-        _ => bail!("Usage: zeuxis-pack [keygen <new-private-file> | sign <dist-directory>]"),
+        _ => bail!(
+            "Usage: zeuxis-pack [changelog [--current] | keygen <new-private-file> | sign <dist-directory>]"
+        ),
     }
 }

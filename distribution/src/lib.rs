@@ -18,6 +18,7 @@ use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
 pub const SETUP: &str = "Zeuxis-Setup-x64.exe";
 pub const MANIFEST: &str = "zeuxis-update.json";
 pub const SIGNATURE: &str = "zeuxis-update.sig";
+pub const SEEN_RELEASE: &str = "release-notes.seen";
 pub const MAX_SETUP: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -80,8 +81,27 @@ pub struct Installation {
     pub product: String,
     pub version: Version,
     pub shortcuts: [bool; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgraded_from: Option<Version>,
 }
 impl Installation {
+    pub fn new(version: Version, shortcuts: [bool; 2], previous: Option<&Self>) -> Self {
+        let upgraded_from = previous.and_then(|old| {
+            if old.version < version {
+                Some(old.version.clone())
+            } else if old.version == version {
+                old.upgraded_from.clone()
+            } else {
+                None
+            }
+        });
+        Self {
+            product: "Zeuxis".into(),
+            version,
+            shortcuts,
+            upgraded_from,
+        }
+    }
     pub fn read(root: &Path) -> Result<Option<Self>> {
         let bytes = match std::fs::read(root.join("install.json")) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -111,14 +131,18 @@ pub fn enter_runtime() -> Result<Option<std::fs::File>> {
     Ok(Some(f))
 }
 pub fn managed() -> bool {
-    let result = || -> Result<bool> {
+    managed_installation().is_some()
+}
+pub fn managed_installation() -> Option<Installation> {
+    let result = || -> Result<Option<Installation>> {
         let root = install_dir()?;
-        Ok(
-            std::env::current_exe()?.canonicalize()? == root.join("zeuxis.exe").canonicalize()?
-                && Installation::read(&root)?.is_some(),
-        )
+        if std::env::current_exe()?.canonicalize()? == root.join("zeuxis.exe").canonicalize()? {
+            Installation::read(&root)
+        } else {
+            Ok(None)
+        }
     };
-    result().unwrap_or(false)
+    result().ok().flatten()
 }
 pub fn sha256(bytes: &[u8]) -> String {
     digest::digest(&digest::SHA256, bytes)

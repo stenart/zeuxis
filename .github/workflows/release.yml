@@ -16,6 +16,8 @@ jobs:
       ZEUXIS_UPDATE_PUBLIC_KEY: ${{ vars.ZEUXIS_UPDATE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -44,6 +46,12 @@ jobs:
       - run: cargo fetch --locked --target x86_64-pc-windows-msvc
       - run: cargo test --release --locked --workspace
       - run: cargo run --release --locked -p zeuxis-pack
+      - name: Generate changelog and current release notes
+        shell: pwsh
+        run: |
+          cargo run --release --locked -p zeuxis-pack -- changelog > target/dist/CHANGELOG.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo run --release --locked -p zeuxis-pack -- changelog --current > target/dist/release-notes.md
       - name: Sign update manifest
         env:
           ZEUXIS_SIGNING_KEY: ${{ secrets.ZEUXIS_SIGNING_KEY }}
@@ -66,4 +74,4 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/Zeuxis-Setup-x64.exe dist/zeuxis-update.json dist/zeuxis-update.sig
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file dist/release-notes.md dist/Zeuxis-Setup-x64.exe dist/zeuxis-update.json dist/zeuxis-update.sig dist/CHANGELOG.md

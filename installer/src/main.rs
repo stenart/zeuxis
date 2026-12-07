@@ -187,7 +187,7 @@ fn run() -> Result<()> {
                 let payload = payload::unpack(&data)?;
                 let version = env!("CARGO_PKG_VERSION").parse()?;
                 let flags = if update {
-                    let old = old.context("Managed installation is missing")?;
+                    let old = old.as_ref().context("Managed installation is missing")?;
                     ensure!(version > old.version, "Release is already installed");
                     old.shortcuts
                 } else {
@@ -202,11 +202,7 @@ fn run() -> Result<()> {
                     &p,
                     &payload.app,
                     payload.stub,
-                    &Installation {
-                        product: "Zeuxis".into(),
-                        version,
-                        shortcuts: flags,
-                    },
+                    &Installation::new(version, flags, old.as_ref()),
                 )?;
                 Ok(())
             })();

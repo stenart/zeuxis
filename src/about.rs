@@ -21,7 +21,8 @@ pub fn entries() -> Result<&'static [(String, String)]> {
 pub fn source() -> Option<String> {
     let repo = env!("ZEUXIS_UPDATE_REPO");
     let rev = env!("ZEUXIS_BUILD_REV");
-    (!repo.is_empty() && rev.len() == 40).then(|| format!("https://github.com/{repo}/tree/{rev}"))
+    (!repo.is_empty() && matches!(rev.len(), 40 | 64) && rev.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("https://github.com/{repo}/tree/{rev}"))
 }
 pub fn info() -> String {
     unsafe extern "C" {

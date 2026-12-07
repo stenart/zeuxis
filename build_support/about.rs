@@ -130,13 +130,13 @@ pub fn generate(jxl: &Path) {
     }
     let date = env::var("SOURCE_DATE_EPOCH")
         .ok()
-        .map(|s| chrono::DateTime::from_timestamp(s.parse().unwrap(), 0).unwrap())
-        .unwrap_or_else(chrono::Utc::now);
+        .map(|s| jiff::Timestamp::from_second(s.parse().unwrap()).unwrap())
+        .unwrap_or_else(jiff::Timestamp::now);
     for (key, value) in [
         ("BUILD_REV", rev),
         ("BUILD_TARGET", env::var("TARGET").unwrap()),
         ("BUILD_RUSTC", output(&rustc, &["--version"]).unwrap()),
-        ("BUILD_DATE", date.format("%Y-%m-%d UTC").to_string()),
+        ("BUILD_DATE", date.strftime("%Y-%m-%d UTC").to_string()),
         ("UPDATE_REPO", repo),
         (
             "UPDATE_KEY",

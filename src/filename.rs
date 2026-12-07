@@ -8,10 +8,7 @@ use crate::{
     settings::{self, Settings, TimeSeparator},
 };
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{
-    DateTime, FixedOffset, Local, SecondsFormat, Utc,
-    format::{Item, StrftimeItems},
-};
+use jiff::{ZonedDateTime, fmt::strtime};
 use std::{
     ffi::{CStr, OsString},
     os::windows::ffi::OsStringExt,
@@ -63,8 +60,68 @@ fn local_zone() -> Option<String> {
     iana_zone(key, CStr::from_bytes_until_nul(&ascii).ok())
 }
 
+// Filename patterns predate Jiff. Translate directives whose spelling or output
+// differs, preserving escaped percent signs and the old fractional precision.
+fn format_time(time: &ZonedDateTime, pattern: &str) -> Result<String> {
+    ensure!(!pattern.is_empty(), "Invalid date or time pattern");
+    let nanos = time.subsec_nanosecond();
+    let fraction = if nanos == 0 {
+        ""
+    } else if nanos % 1_000_000 == 0 {
+        "%.3f"
+    } else if nanos % 1_000 == 0 {
+        "%.6f"
+    } else {
+        "%.9f"
+    };
+    let mut fmt = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            fmt.push(c);
+            continue;
+        }
+        let mut directive = String::from("%");
+        while let Some(&ch) = chars.peek() {
+            if !"-_0:.369".contains(ch) {
+                break;
+            }
+            directive.push(chars.next().unwrap());
+        }
+        let spec = chars.next().context("Invalid date or time pattern")?;
+        directive.push(spec);
+        match directive.as_str() {
+            "%f" => fmt.push_str("%9f"),
+            "%.f" => fmt.push_str(fraction),
+            "%+" => {
+                fmt.push_str("%FT%T");
+                fmt.push_str(fraction);
+                fmt.push_str("%:z");
+            }
+            "%Z" => fmt.push_str("%:z"),
+            "%:::z" => fmt.push_str(&time.strftime("%:z").to_string()[..3]),
+            "%c" => fmt.push_str("%a %b %e %T %Y"),
+            "%x" => fmt.push_str("%m/%d/%y"),
+            "%X" => fmt.push_str("%T"),
+            "%r" => fmt.push_str("%I:%M:%S %p"),
+            "%v" => fmt.push_str("%e-%b-%Y"),
+            "%-f" => fmt.push_str(&nanos.to_string()),
+            "%_f" => fmt.push_str(&format!("{nanos:9}")),
+            "%0f" => fmt.push_str("%9f"),
+            _ => {
+                ensure!(
+                    "ABCDFGHIMPRSTUVWYabdeghjklmnpqstuwyzf%".contains(spec),
+                    "Invalid date or time pattern"
+                );
+                fmt.push_str(&directive);
+            }
+        }
+    }
+    strtime::format(&fmt, time).context("Invalid date or time pattern")
+}
+
 pub struct CaptureName {
-    time: DateTime<FixedOffset>,
+    time: ZonedDateTime,
     zone: Option<String>,
     separator: TimeSeparator,
     pub mode: String,
@@ -76,7 +133,7 @@ pub struct CaptureName {
 
 impl CaptureName {
     pub fn new(mode: &str, separator: TimeSeparator, template: &str) -> Self {
-        let time = Local::now().fixed_offset();
+        let time = ZonedDateTime::now();
         let zone = if template.contains("{zone}") {
             local_zone()
         } else {
@@ -84,12 +141,7 @@ impl CaptureName {
         };
         Self::at(mode, separator, time, zone)
     }
-    fn at(
-        mode: &str,
-        separator: TimeSeparator,
-        time: DateTime<FixedOffset>,
-        zone: Option<String>,
-    ) -> Self {
+    fn at(mode: &str, separator: TimeSeparator, time: ZonedDateTime, zone: Option<String>) -> Self {
         Self {
             time,
             zone,
@@ -205,15 +257,15 @@ impl CaptureName {
                             (_, TimeSeparator::Dash) => "%H-%M-%S-%3f",
                             (_, TimeSeparator::Colon) => "%H:%M:%S%.3f",
                         });
-                        let items = StrftimeItems::new(pattern);
-                        ensure!(
-                            !pattern.is_empty() && items.clone().all(|i| i != Item::Error),
-                            "Invalid date or time pattern"
-                        );
-                        self.safe_time(&self.time.format_with_items(items).to_string())
+                        self.safe_time(&format_time(&self.time, pattern)?)
                     }
                     "rfc3339" | "iso8601" => {
-                        self.safe_time(&self.time.to_rfc3339_opts(SecondsFormat::Millis, true))
+                        let pattern = if self.time.offset().seconds() == 0 {
+                            "%FT%T%.3fZ"
+                        } else {
+                            "%FT%T%.3f%:z"
+                        };
+                        self.safe_time(&strtime::format(pattern, &self.time)?)
                     }
                     "zone" => self
                         .zone
@@ -354,7 +406,7 @@ pub fn validate(template: &str) -> Result<()> {
         CaptureName::at(
             "window",
             TimeSeparator::Dash,
-            DateTime::<Utc>::UNIX_EPOCH.fixed_offset(),
+            ZonedDateTime::UNIX_EPOCH,
             Some("Etc/UTC".into()),
         ),
     )
@@ -364,6 +416,12 @@ pub fn validate(template: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixed_time(value: &str) -> Result<ZonedDateTime> {
+        let (date, offset) = value.split_at(23);
+        let offset = if offset == "Z" { "+00:00" } else { offset };
+        Ok(format!("{date}{offset}[{offset}]").parse()?)
+    }
 
     const PIXEL: Rect = Rect {
         x: 0,
@@ -400,7 +458,7 @@ mod tests {
                 let job = CaptureName::at(
                     "window",
                     style,
-                    DateTime::parse_from_rfc3339(time)?,
+                    fixed_time(time)?,
                     Some("Europe/Stockholm".into()),
                 );
                 for timestamp in ["{rfc3339}", "{iso8601}"] {
@@ -422,7 +480,7 @@ mod tests {
 
     #[test]
     fn time_patterns_preserve_existing_literal_separators() -> Result<()> {
-        let time = DateTime::parse_from_rfc3339("2026-12-07T15:04:05.123+01:00")?;
+        let time = fixed_time("2026-12-07T15:04:05.123+01:00")?;
         for (style, default, pattern) in [
             (
                 TimeSeparator::Dash,
@@ -435,7 +493,7 @@ mod tests {
                 "15꞉04-05-123_+01꞉00.png",
             ),
         ] {
-            let job = CaptureName::at("window", style, time, None);
+            let job = CaptureName::at("window", style, time.clone(), None);
             assert_eq!(
                 job.expand("{time}", PIXEL, 0, 1, "png", 0)?,
                 Path::new(default)
@@ -448,6 +506,20 @@ mod tests {
         }
         validate("{zone}/{rfc3339}")?;
         assert!(validate("{zone:%H}").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_time_directives_keep_their_text() -> Result<()> {
+        let time = fixed_time("2026-12-07T15:04:05.120+05:30")?;
+        assert_eq!(
+            format_time(&time, "%f %.f %%Q %+ %Z %:::z")?,
+            "120000000 .120 %Q 2026-12-07T15:04:05.120+05:30 +05:30 +05"
+        );
+        assert_eq!(
+            format_time(&time, "%c %x %X %r %v")?,
+            "Mon Dec  7 15:04:05 2026 12/07/26 15:04:05 03:04:05 PM  7-Dec-2026"
+        );
         Ok(())
     }
 

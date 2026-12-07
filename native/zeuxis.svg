@@ -1,0 +1,15 @@
+<!--
+SPDX-License-Identifier: MPL-2.0
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs><linearGradient id="tile" x2="0" y2="1" gradientUnits="objectBoundingBox">
+    <stop stop-color="#285c8c"/><stop offset="1" stop-color="#143654"/>
+  </linearGradient></defs>
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#tile)"/>
+  <path fill="none" stroke="#e7f6ff" stroke-width="2.5" stroke-linecap="square" d="M7 12V7h5m8 0h5v5m0 8v5h-5m-8 0H7v-5"/>
+  <circle cx="16" cy="16" r="3" fill="#66e5dd"/>
+</svg>

@@ -1,0 +1,22 @@
+Zeuxis and its Rust installer, release tools, native bridges, tests, artwork,
+and translations are available under the Mozilla Public License, version 2.0.
+The full text is in LICENSE. This notice also covers the generated Cargo.lock
+and the binary icon native/zeuxis.ico.
+Third-party components retain their own licenses and copyright notices.
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Official builds provide the source revision and its repository link under
+Settings > About & licenses. The same page contains the bundled dependency
+notices. Dependency texts are reproduced from the locked Cargo packages and
+static codec SDKs. The additional notices in build_support/notices come from
+the following upstream revisions.
+
+alloc-stdlib 0.3.0
+https://github.com/dropbox/rust-alloc-no-stdlib/tree/0a81fd6928ea3b33c8cd484aa4575d50ffb98012
+zune-inflate 0.2.54
+https://github.com/etemesi254/zune-image/tree/69502ce83fdfecdd0beefd677e2abb3781b29d98
+libwebp and libwebpmux 1.6.0
+https://github.com/webmproject/libwebp/tree/v1.6.0

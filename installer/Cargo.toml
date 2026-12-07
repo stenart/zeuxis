@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "zeuxis-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "zeuxis-setup"
+
+[[bin]]
+name = "zeuxis-setup"
+path = "src/main.rs"
+
+[features]
+default = ["archive"]
+archive = ["dep:sevenz-rust2"]
+br = ["dep:brotli-decompressor"]
+zst = ["dep:zstd"]
+
+[dependencies]
+zeuxis-distribution = { path = "../distribution" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+self-replace = "1"
+tempfile = "3"
+sevenz-rust2 = { version = "0.27", default-features = false, optional = true }
+brotli-decompressor = { version = "6", optional = true }
+zstd = { version = "0.14.5", optional = true }
+windows-registry = "0.101.0"
+windows = { version = "0.101", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Threading","Win32_Storage_FileSystem","Win32_UI_WindowsAndMessaging","Win32_UI_Controls","Win32_System_LibraryLoader","Win32_Globalization"] }
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }

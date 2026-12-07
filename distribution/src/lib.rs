@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use anyhow::{Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ring::{digest, signature};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+};
+use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+
+pub const SETUP: &str = "Zeuxis-Setup-x64.exe";
+pub const MANIFEST: &str = "zeuxis-update.json";
+pub const SIGNATURE: &str = "zeuxis-update.sig";
+pub const MAX_SETUP: usize = 128 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Interval {
+    SixHours,
+    TwelveHours,
+    #[default]
+    Daily,
+    Weekly,
+}
+impl Interval {
+    pub const ALL: [Self; 4] = [Self::SixHours, Self::TwelveHours, Self::Daily, Self::Weekly];
+    pub fn seconds(self) -> u64 {
+        (match self {
+            Self::SixHours => 6,
+            Self::TwelveHours => 12,
+            Self::Daily => 24,
+            Self::Weekly => 168,
+        }) * 3600u64
+    }
+}
+
+pub fn known(id: &windows_sys::core::GUID) -> Result<PathBuf> {
+    unsafe {
+        let mut ptr = std::ptr::null_mut();
+        let hr = SHGetKnownFolderPath(
+            id,
+            KF_FLAG_DONT_VERIFY as u32,
+            std::ptr::null_mut(),
+            &mut ptr,
+        );
+        ensure!(hr >= 0, "Windows folder lookup failed ({hr:#x})");
+        let mut n = 0;
+        while *ptr.add(n) != 0 {
+            n += 1;
+        }
+        let path = OsString::from_wide(std::slice::from_raw_parts(ptr, n));
+        CoTaskMemFree(ptr.cast());
+        Ok(path.into())
+    }
+}
+pub fn install_dir() -> Result<PathBuf> {
+    Ok(known(&FOLDERID_UserProgramFiles)?.join("Zeuxis"))
+}
+pub fn local_dir() -> Result<PathBuf> {
+    Ok(known(&FOLDERID_LocalAppData)?.join("Zeuxis"))
+}
+pub fn roaming_dir() -> Result<PathBuf> {
+    Ok(known(&FOLDERID_RoamingAppData)?.join("Zeuxis"))
+}
+pub fn shortcuts() -> Result<[PathBuf; 2]> {
+    Ok([
+        known(&FOLDERID_Programs)?.join("Zeuxis.lnk"),
+        known(&FOLDERID_Desktop)?.join("Zeuxis.lnk"),
+    ])
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Installation {
+    pub product: String,
+    pub version: Version,
+    pub shortcuts: [bool; 2],
+}
+impl Installation {
+    pub fn read(root: &Path) -> Result<Option<Self>> {
+        let bytes = match std::fs::read(root.join("install.json")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            other => other?,
+        };
+        let record: Self = serde_json::from_slice(&bytes)?;
+        ensure!(record.product == "Zeuxis", "Unexpected installation record");
+        Ok(Some(record))
+    }
+}
+pub fn runtime_lock(local: &Path) -> Result<std::fs::File> {
+    std::fs::create_dir_all(local)?;
+    Ok(std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(local.join("runtime.lock"))?)
+}
+pub fn enter_runtime() -> Result<Option<std::fs::File>> {
+    if !managed() {
+        return Ok(None);
+    }
+    let f = runtime_lock(&local_dir()?)?;
+    f.try_lock_shared()
+        .map_err(|e| anyhow::anyhow!("Zeuxis maintenance is in progress: {e}"))?;
+    Ok(Some(f))
+}
+pub fn managed() -> bool {
+    let result = || -> Result<bool> {
+        let root = install_dir()?;
+        Ok(
+            std::env::current_exe()?.canonicalize()? == root.join("zeuxis.exe").canonicalize()?
+                && Installation::read(&root)?.is_some(),
+        )
+    };
+    result().unwrap_or(false)
+}
+pub fn sha256(bytes: &[u8]) -> String {
+    digest::digest(&digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub version: Version,
+    pub target: String,
+    pub asset: String,
+    pub size: usize,
+    pub sha256: String,
+}
+impl Manifest {
+    pub fn new(version: Version, bytes: &[u8]) -> Self {
+        Self {
+            version,
+            target: "x86_64-pc-windows-msvc".into(),
+            asset: SETUP.into(),
+            size: bytes.len(),
+            sha256: sha256(bytes),
+        }
+    }
+    pub fn verify(raw: &[u8], sig: &[u8], key: &str, expected: &Version) -> Result<Self> {
+        let public = STANDARD.decode(key.trim())?;
+        signature::UnparsedPublicKey::new(&signature::ED25519, public)
+            .verify(raw, sig)
+            .map_err(|_| anyhow::anyhow!("Invalid release signature"))?;
+        let m: Self = serde_json::from_slice(raw)?;
+        ensure!(
+            &m.version == expected
+                && m.target == "x86_64-pc-windows-msvc"
+                && m.asset == SETUP
+                && (1..=MAX_SETUP).contains(&m.size),
+            "Release manifest does not match this update"
+        );
+        Ok(m)
+    }
+    pub fn verify_file(&self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            bytes.len() == self.size && sha256(bytes) == self.sha256,
+            "Installer integrity check failed"
+        );
+        Ok(())
+    }
+}

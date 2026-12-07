@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ring::{
+    rand::SystemRandom,
+    signature::{Ed25519KeyPair, KeyPair},
+};
+use std::{
+    env, fs,
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
+use zeuxis_distribution::{MANIFEST, Manifest, SETUP, SIGNATURE, sha256};
+
+fn checked(c: &mut Command) -> Result<()> {
+    ensure!(
+        c.status()
+            .with_context(|| format!("Starting {c:?}"))?
+            .success(),
+        "{c:?} failed"
+    );
+    Ok(())
+}
+fn seven() -> Command {
+    Command::new(env::var_os("SEVENZIP").unwrap_or_else(|| "7z".into()))
+}
+struct Candidate {
+    label: &'static str,
+    format: &'static str,
+    feature: &'static str,
+    data: Vec<u8>,
+}
+fn archive(app: &Path, scratch: &Path, bcj2: bool) -> Result<Candidate> {
+    let name = if bcj2 { "BCJ2 + LZMA2" } else { "BCJ + LZMA2" };
+    let output = scratch.join(if bcj2 { "bcj2.7z" } else { "bcj.7z" });
+    let mut cmd = seven();
+    cmd.args([
+        "a", "-t7z", "-mx=9", "-mmt=1", "-mtm=off", "-mtc=off", "-mta=off",
+    ]);
+    if bcj2 {
+        cmd.args([
+            "-m0=BCJ2",
+            "-m1=LZMA2:d=16m:fb=273",
+            "-m2=LZMA:d=1m:lc=0:lp=2",
+            "-m3=LZMA:d=1m:lc=0:lp=2",
+            "-mb0:1",
+            "-mb0s1:2",
+            "-mb0s2:3",
+        ]);
+    } else {
+        cmd.args(["-m0=BCJ", "-m1=LZMA2:d=16m:fb=273"]);
+    }
+    checked(cmd.arg(&output).arg(app))?;
+    let decoded = seven().args(["x", "-so"]).arg(&output).output()?;
+    ensure!(
+        decoded.status.success() && decoded.stdout == fs::read(app)?,
+        "{name} round trip failed"
+    );
+    Ok(Candidate {
+        label: name,
+        format: "7z",
+        feature: "archive",
+        data: fs::read(output)?,
+    })
+}
+fn package() -> Result<()> {
+    const TARGET: &str = "x86_64-pc-windows-msvc";
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let metadata = Command::new(&cargo)
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .output()?;
+    ensure!(metadata.status.success(), "Cargo metadata failed");
+    let m: serde_json::Value = serde_json::from_slice(&metadata.stdout)?;
+    let target = PathBuf::from(
+        m["target_directory"]
+            .as_str()
+            .context("Missing target directory")?,
+    );
+    let build = |pkg: &str| {
+        let mut c = Command::new(&cargo);
+        c.args([
+            "build",
+            "--release",
+            "--locked",
+            "--target",
+            TARGET,
+            "-p",
+            pkg,
+        ]);
+        c
+    };
+    checked(&mut build("zeuxis"))?;
+    let bin = target.join(TARGET).join("release");
+    let app = bin.join("zeuxis.exe");
+    let bytes = fs::read(&app)?;
+    let temp = tempfile::tempdir_in(&target)?;
+    let mut candidates = vec![
+        archive(&app, temp.path(), true)?,
+        archive(&app, temp.path(), false)?,
+    ];
+    let mut br = Vec::new();
+    {
+        let mut enc = brotli::CompressorWriter::new(&mut br, 65536, 11, 24);
+        enc.write_all(&bytes)?;
+    }
+    let mut decoded = Vec::new();
+    brotli::Decompressor::new(Cursor::new(&br), 65536).read_to_end(&mut decoded)?;
+    ensure!(decoded == bytes, "Brotli round trip failed");
+    candidates.push(Candidate {
+        label: "Brotli 11",
+        feature: "br",
+        format: "br",
+        data: br,
+    });
+    let zst = zstd::stream::encode_all(Cursor::new(&bytes), 22)?;
+    ensure!(
+        zstd::stream::decode_all(Cursor::new(&zst))? == bytes,
+        "Zstandard round trip failed"
+    );
+    candidates.push(Candidate {
+        label: "Zstandard 22",
+        feature: "zst",
+        format: "zst",
+        data: zst,
+    });
+    for c in &candidates {
+        println!("{}  {} bytes", c.label, c.data.len());
+    }
+    let best = candidates.into_iter().min_by_key(|c| c.data.len()).unwrap();
+    checked(build("zeuxis-installer").args(["--no-default-features", "--features", best.feature]))?;
+    let header = serde_json::to_vec(
+        &serde_json::json!({"size":bytes.len(),"compressed":best.data.len(),"format":best.format,"sha256":sha256(&bytes),"version":env!("CARGO_PKG_VERSION")}),
+    )?;
+    let out = target.join("dist");
+    fs::create_dir_all(&out)?;
+    let path = out.join(SETUP);
+    let mut file = tempfile::NamedTempFile::new_in(&out)?;
+    file.write_all(&fs::read(bin.join("zeuxis-setup.exe"))?)?;
+    file.write_all(&best.data)?;
+    file.write_all(&header)?;
+    file.write_all(&(header.len() as u32).to_le_bytes())?;
+    file.write_all(b"ZEUXIS01")?;
+    file.persist(&path)?;
+    checked(Command::new(&path).arg("--verify"))?;
+    for sidecar in [MANIFEST, SIGNATURE] {
+        let p = out.join(sidecar);
+        if p.exists() {
+            fs::remove_file(p)?;
+        }
+    }
+    println!(
+        "{}  {} bytes  ({})",
+        path.display(),
+        fs::metadata(&path)?.len(),
+        best.label
+    );
+    Ok(())
+}
+fn sign(dir: &Path) -> Result<()> {
+    let der = STANDARD.decode(
+        env::var("ZEUXIS_SIGNING_KEY")
+            .context("Missing base64 PKCS#8 signing key")?
+            .trim(),
+    )?;
+    let key =
+        Ed25519KeyPair::from_pkcs8(&der).map_err(|_| anyhow::anyhow!("Invalid signing key"))?;
+    let public = STANDARD.encode(key.public_key().as_ref());
+    ensure!(
+        env::var("ZEUXIS_UPDATE_PUBLIC_KEY")?.trim() == public,
+        "Release key mismatch"
+    );
+    let bytes = fs::read(dir.join(SETUP))?;
+    let manifest = Manifest::new(env!("CARGO_PKG_VERSION").parse()?, &bytes);
+    let body = serde_json::to_vec_pretty(&manifest)?;
+    let sig = key.sign(&body);
+    Manifest::verify(&body, sig.as_ref(), &public, &manifest.version)?.verify_file(&bytes)?;
+    fs::write(dir.join(MANIFEST), body)?;
+    fs::write(dir.join(SIGNATURE), sig.as_ref())?;
+    Ok(())
+}
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => package(),
+        [op, path] if op == "sign" => sign(Path::new(path)),
+        [op, path] if op == "keygen" => {
+            let der = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .map_err(|_| anyhow::anyhow!("Could not generate key"))?;
+            let key = Ed25519KeyPair::from_pkcs8(der.as_ref()).unwrap();
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?;
+            f.write_all(STANDARD.encode(der.as_ref()).as_bytes())?;
+            f.sync_all()?;
+            println!("Public key: {}", STANDARD.encode(key.public_key().as_ref()));
+            Ok(())
+        }
+        _ => bail!("Usage: zeuxis-pack [keygen <new-private-file> | sign <dist-directory>]"),
+    }
+}

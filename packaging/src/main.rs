@@ -39,14 +39,13 @@ struct Candidate {
     feature: &'static str,
     data: Vec<u8>,
 }
-fn archive(app: &Path, scratch: &Path, bcj2: bool) -> Result<Candidate> {
-    let name = if bcj2 { "BCJ2 + LZMA2" } else { "BCJ + LZMA2" };
-    let output = scratch.join(if bcj2 { "bcj2.7z" } else { "bcj.7z" });
+fn archive(app: &Path, scratch: &Path, filter: &'static str) -> Result<Candidate> {
+    let output = scratch.join(format!("{filter}.7z"));
     let mut cmd = seven();
     cmd.args([
         "a", "-t7z", "-mx=9", "-mmt=1", "-mtm=off", "-mtc=off", "-mta=off",
     ]);
-    if bcj2 {
+    if filter == "BCJ2" {
         cmd.args([
             "-m0=BCJ2",
             "-m1=LZMA2:d=16m:fb=273",
@@ -57,16 +56,17 @@ fn archive(app: &Path, scratch: &Path, bcj2: bool) -> Result<Candidate> {
             "-mb0s2:3",
         ]);
     } else {
-        cmd.args(["-m0=BCJ", "-m1=LZMA2:d=16m:fb=273"]);
+        cmd.arg(format!("-m0={filter}"))
+            .arg("-m1=LZMA2:d=16m:fb=273");
     }
     checked(cmd.arg(&output).arg(app))?;
     let decoded = seven().args(["x", "-so"]).arg(&output).output()?;
     ensure!(
         decoded.status.success() && decoded.stdout == fs::read(app)?,
-        "{name} round trip failed"
+        "{filter} + LZMA2 round trip failed"
     );
     Ok(Candidate {
-        label: name,
+        label: filter,
         format: "7z",
         feature: "archive",
         data: fs::read(output)?,
@@ -104,10 +104,15 @@ fn package() -> Result<()> {
     let bytes = fs::read(&app)?;
     verify_machine(&bytes, NATIVE)?;
     let temp = tempfile::tempdir_in(&target)?;
-    let mut candidates = vec![
-        archive(&app, temp.path(), true)?,
-        archive(&app, temp.path(), false)?,
-    ];
+    let filters: &[&str] = if cfg!(target_arch = "aarch64") {
+        &["ARM64"]
+    } else {
+        &["BCJ2", "BCJ"]
+    };
+    let mut candidates = Vec::new();
+    for filter in filters {
+        candidates.push(archive(&app, temp.path(), filter)?);
+    }
     let mut br = Vec::new();
     {
         let mut enc = brotli::CompressorWriter::new(&mut br, 65536, 11, 24);

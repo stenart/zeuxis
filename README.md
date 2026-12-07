@@ -113,7 +113,7 @@ cargo fetch --locked
 cargo run --release --locked -p zeuxis-pack
 ```
 
-The packager compares BCJ2/LZMA2, BCJ/LZMA2, Brotli 11, and Zstandard 22 against the finished executable. It checks every decompression, builds the setup program with the winning decoder, and runs the packaged verifier. The output is `target\dist\Zeuxis-Setup-x64.exe` or `target\dist\Zeuxis-Setup-arm64.exe`.
+The packager compares architecture-specific 7-Zip filters with LZMA2 (BCJ2 and BCJ on x64, ARM64 on ARM64), Brotli 11, and Zstandard 22 against the finished executable. It checks every decompression, builds the setup program with the winning decoder, and runs the packaged verifier. The output is `target\dist\Zeuxis-Setup-x64.exe` or `target\dist\Zeuxis-Setup-arm64.exe`.
 
 The first official release needs a public GitHub repository and an Ed25519 signing key. Run `cargo run --release --locked -p zeuxis-pack -- keygen <new-private-file>` once in private storage. Save the printed public key as the GitHub Actions variable `ZEUXIS_UPDATE_PUBLIC_KEY`. Store the contents of the private file in the `release` environment secret `ZEUXIS_SIGNING_KEY` and limit that environment to `v*` tags. Keep the private key outside the checkout and reuse it for subsequent releases.
 

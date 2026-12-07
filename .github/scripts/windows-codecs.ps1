@@ -34,6 +34,8 @@ if ($Arch -eq 'x64') {
     try {
         nmake /nologo /f Makefile.vc CFG=release-static ARCH=ARM64 RTLIBCFG=static OBJDIR=out all
         $webpDir = (Resolve-Path 'out/release-static/ARM64').Path
+        $headers = New-Item -ItemType Directory -Force -Path "$webpDir/include/webp"
+        Get-ChildItem -Path 'src/webp/*.h' -File | Copy-Item -Destination $headers.FullName
     } finally { Pop-Location }
 }
 foreach ($path in "$jxlDir/include/jxl/encode.h","$webpDir/include/webp/encode.h","$webpDir/lib/libwebpmux.lib") {

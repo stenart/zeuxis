@@ -15,9 +15,35 @@ use std::{
 };
 use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
 
-pub const SETUP: &str = "Zeuxis-Setup-x64.exe";
-pub const MANIFEST: &str = "zeuxis-update.json";
-pub const SIGNATURE: &str = "zeuxis-update.sig";
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub triple: &'static str,
+    pub setup: &'static str,
+    pub manifest: &'static str,
+    pub signature: &'static str,
+    pub machine: u16,
+}
+pub const X64: Target = Target {
+    triple: "x86_64-pc-windows-msvc",
+    setup: "Zeuxis-Setup-x64.exe",
+    manifest: "zeuxis-update-x64.json",
+    signature: "zeuxis-update-x64.sig",
+    machine: 0x8664,
+};
+pub const ARM64: Target = Target {
+    triple: "aarch64-pc-windows-msvc",
+    setup: "Zeuxis-Setup-arm64.exe",
+    manifest: "zeuxis-update-arm64.json",
+    signature: "zeuxis-update-arm64.sig",
+    machine: 0xaa64,
+};
+#[cfg(target_arch = "x86_64")]
+pub const NATIVE: Target = X64;
+#[cfg(target_arch = "aarch64")]
+pub const NATIVE: Target = ARM64;
+pub const SETUP: &str = NATIVE.setup;
+pub const MANIFEST: &str = NATIVE.manifest;
+pub const SIGNATURE: &str = NATIVE.signature;
 pub const SEEN_RELEASE: &str = "release-notes.seen";
 pub const MAX_SETUP: usize = 128 * 1024 * 1024;
 
@@ -161,16 +187,22 @@ pub struct Manifest {
     pub sha256: String,
 }
 impl Manifest {
-    pub fn new(version: Version, bytes: &[u8]) -> Self {
+    pub fn new(target: Target, version: Version, bytes: &[u8]) -> Self {
         Self {
             version,
-            target: "x86_64-pc-windows-msvc".into(),
-            asset: SETUP.into(),
+            target: target.triple.into(),
+            asset: target.setup.into(),
             size: bytes.len(),
             sha256: sha256(bytes),
         }
     }
-    pub fn verify(raw: &[u8], sig: &[u8], key: &str, expected: &Version) -> Result<Self> {
+    pub fn verify(
+        target: Target,
+        raw: &[u8],
+        sig: &[u8],
+        key: &str,
+        expected: &Version,
+    ) -> Result<Self> {
         let public = STANDARD.decode(key.trim())?;
         signature::UnparsedPublicKey::new(&signature::ED25519, public)
             .verify(raw, sig)
@@ -178,8 +210,8 @@ impl Manifest {
         let m: Self = serde_json::from_slice(raw)?;
         ensure!(
             &m.version == expected
-                && m.target == "x86_64-pc-windows-msvc"
-                && m.asset == SETUP
+                && m.target == target.triple
+                && m.asset == target.setup
                 && (1..=MAX_SETUP).contains(&m.size),
             "Release manifest does not match this update"
         );

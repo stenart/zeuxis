@@ -27,9 +27,24 @@ fn signed_sidecars_round_trip_with_updater() -> Result<()> {
     assert!(signed.success());
     let raw = fs::read(dir.path().join(MANIFEST))?;
     let sig = fs::read(dir.path().join(SIGNATURE))?;
-    let m = Manifest::verify(&raw, &sig, public, &env!("CARGO_PKG_VERSION").parse()?)?;
+    let m = Manifest::verify(
+        zeuxis_distribution::NATIVE,
+        &raw,
+        &sig,
+        public,
+        &env!("CARGO_PKG_VERSION").parse()?,
+    )?;
     m.verify_file(bytes)?;
     assert!(m.verify_file(b"damaged").is_err());
-    assert!(Manifest::verify(&raw, &sig, public, &"8.0.0".parse()?).is_err());
+    assert!(
+        Manifest::verify(
+            zeuxis_distribution::NATIVE,
+            &raw,
+            &sig,
+            public,
+            &"8.0.0".parse()?
+        )
+        .is_err()
+    );
     Ok(())
 }

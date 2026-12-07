@@ -3,75 +3,136 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-name: Windows release
+name: Windows build and release
 on:
   push:
+    branches: [trunk]
     tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: pwsh
+env:
+  ZEUXIS_UPDATE_PUBLIC_KEY: ${{ vars.ZEUXIS_UPDATE_PUBLIC_KEY }}
 jobs:
   build:
-    runs-on: windows-2025
-    env:
-      ZEUXIS_UPDATE_PUBLIC_KEY: ${{ vars.ZEUXIS_UPDATE_PUBLIC_KEY }}
+    name: Build and test (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      - name: Prepare toolchain and validate tag
-        shell: pwsh
+          persist-credentials: false
+      - name: Select native MSVC and Rust
+        id: toolchain
         run: |
-          if (-not $env:ZEUXIS_UPDATE_PUBLIC_KEY -or [Convert]::FromBase64String($env:ZEUXIS_UPDATE_PUBLIC_KEY).Length -ne 32) { throw 'Configure the public Ed25519 update key.' }
-          rustup toolchain install stable --profile minimal --component rust-docs
-          rustup override set stable
-          $meta = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
-          if ($LASTEXITCODE -or $env:GITHUB_REF_NAME -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or $env:GITHUB_REF_NAME -ne "v$(($meta.packages | Where-Object name -eq zeuxis).version)") { throw 'Tag must match the Cargo version.' }
-      - name: Install pinned static codec SDKs
-        shell: pwsh
-        run: |
-          $sdks = @(
-            @('ZEUXIS_JXL_DIR','x64-windows-static','https://github.com/libjxl/libjxl/releases/download/v0.13.0/jxl-x64-windows-static.zip','E394519C05EA9E5B83947F89B40AFBF1EA7C631A608406C5DE945A4C5BDCDCB7'),
-            @('ZEUXIS_WEBP_DIR','libwebp-1.6.0-windows-x64','https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-windows-x64.zip','48886F506B21F62E4661F0F4CBFCA19800897C385128E8902542D29A950C93F1')
-          )
-          foreach ($sdk in $sdks) {
-            $zip = Join-Path $env:RUNNER_TEMP ($sdk[0] + '.zip')
-            Invoke-WebRequest $sdk[2] -OutFile $zip
-            if ((Get-FileHash $zip).Hash -ne $sdk[3]) { throw 'Codec SDK digest mismatch' }
-            Expand-Archive $zip $env:RUNNER_TEMP -Force
-            "$($sdk[0])=$(Join-Path $env:RUNNER_TEMP $sdk[1])" >> $env:GITHUB_ENV
+          $PSNativeCommandUseErrorActionPreference = $true
+          $arch = '${{ matrix.arch }}'
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch $arch.Replace('x64','amd64') -HostArch $arch.Replace('x64','amd64') -SkipAutomaticLocation
+          foreach ($name in 'PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH') {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { "$name=$value" >> $env:GITHUB_ENV }
           }
-      - run: cargo fetch --locked --target x86_64-pc-windows-msvc
-      - run: cargo test --release --locked --workspace
-      - run: cargo run --release --locked -p zeuxis-pack
-      - name: Generate changelog and current release notes
-        shell: pwsh
+          $toolchain = 'stable-${{ matrix.target }}'
+          if (!(Get-Command rustup -ErrorAction SilentlyContinue)) {
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+            Invoke-WebRequest "https://static.rust-lang.org/rustup/dist/${{ matrix.target }}/rustup-init.exe" -OutFile $bootstrap
+            & $bootstrap -y --profile minimal --default-toolchain none
+            $env:PATH = "$env:USERPROFILE/.cargo/bin;$env:PATH"
+            "$env:USERPROFILE/.cargo/bin" >> $env:GITHUB_PATH
+          }
+          rustup toolchain install $toolchain --profile minimal --component rust-docs
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+          $compiler = rustc "+$toolchain" -vV
+          if ($compiler -notcontains 'host: ${{ matrix.target }}') { throw 'Unexpected Rust host' }
+          "commit=$(($compiler -match '^commit-hash: ') -replace '^commit-hash: ')" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/zeuxis-downloads
+          key: zeuxis-${{ matrix.target }}-${{ steps.toolchain.outputs.commit }}-${{ hashFiles('Cargo.lock', '.github/scripts/windows-codecs.ps1') }}
+      - name: Install checked codec SDKs
+        run: ./.github/scripts/windows-codecs.ps1 -Arch ${{ matrix.arch }}
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          cargo run --release --locked -p zeuxis-pack -- changelog > target/dist/CHANGELOG.md
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo run --release --locked -p zeuxis-pack -- changelog --current > target/dist/release-notes.md
-      - name: Sign update manifest
-        env:
-          ZEUXIS_SIGNING_KEY: ${{ secrets.ZEUXIS_SIGNING_KEY }}
-        run: cargo run --release --locked -p zeuxis-pack -- sign target/dist
+          $PSNativeCommandUseErrorActionPreference = $true
+          $meta = cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object name -eq zeuxis).version
+          if ($env:GITHUB_REF_NAME -cne "v$version" -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Tag must match a stable workspace version' }
+          if ([Convert]::FromBase64String($env:ZEUXIS_UPDATE_PUBLIC_KEY).Length -ne 32) { throw 'Invalid public key' }
+      - run: cargo fetch --locked --target ${{ matrix.target }}
+      - run: cargo test --release --locked --workspace --target ${{ matrix.target }}
+      - name: Package and verify native app and installer
+        run: cargo run --release --locked --target ${{ matrix.target }} -p zeuxis-pack
       - uses: actions/upload-artifact@v4
         with:
-          name: zeuxis-release
-          path: target/dist/
+          name: zeuxis-windows-${{ matrix.arch }}
+          path: target/dist/Zeuxis-Setup-${{ matrix.arch }}.exe
           if-no-files-found: error
   publish:
+    name: Sign, verify and publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: windows-2025
+    environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: zeuxis-release
+          pattern: zeuxis-windows-*
           path: dist
-      - name: Publish release
+          merge-multiple: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Prepare release tool and notes
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable build --locked -p zeuxis-pack
+          ./target/debug/zeuxis-pack changelog > dist/CHANGELOG.md
+          ./target/debug/zeuxis-pack changelog --current > dist/release-notes.md
+      - name: Sign both installers
+        env:
+          ZEUXIS_SIGNING_KEY: ${{ secrets.ZEUXIS_SIGNING_KEY }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($arch in 'x64','arm64') { ./target/debug/zeuxis-pack sign dist $arch }
+      - name: Verify staged assets and publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file dist/release-notes.md dist/Zeuxis-Setup-x64.exe dist/zeuxis-update.json dist/zeuxis-update.sig dist/CHANGELOG.md
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $releases = gh api --paginate "repos/$repo/releases" --jq '.[] | [.tag_name,.draft] | @tsv'
+          if ($releases -ccontains "$tag`tfalse") { throw 'Release is already public' }
+          if ($releases -cnotcontains "$tag`ttrue") {
+            gh release create $tag --repo $repo --verify-tag --draft --title "Zeuxis $tag" --notes-file dist/release-notes.md
+          }
+          $assets = Get-ChildItem dist -File | ForEach-Object FullName
+          gh release upload $tag @assets --repo $repo --clobber
+          gh release download $tag --repo $repo --dir verified --pattern '*'
+          foreach ($arch in 'x64','arm64') { ./target/debug/zeuxis-pack verify verified $arch }
+          gh release edit $tag --repo $repo --draft=false --latest

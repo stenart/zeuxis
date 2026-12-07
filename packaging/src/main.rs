@@ -17,7 +17,9 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use zeuxis_distribution::{MANIFEST, Manifest, SETUP, SIGNATURE, sha256};
+use zeuxis_distribution::{
+    ARM64, MANIFEST, Manifest, NATIVE, SETUP, SIGNATURE, Target, X64, sha256,
+};
 
 fn checked(c: &mut Command) -> Result<()> {
     ensure!(
@@ -71,7 +73,7 @@ fn archive(app: &Path, scratch: &Path, bcj2: bool) -> Result<Candidate> {
     })
 }
 fn package() -> Result<()> {
-    const TARGET: &str = "x86_64-pc-windows-msvc";
+    let triple = NATIVE.triple;
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let metadata = Command::new(&cargo)
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -90,16 +92,17 @@ fn package() -> Result<()> {
             "--release",
             "--locked",
             "--target",
-            TARGET,
+            triple,
             "-p",
             pkg,
         ]);
         c
     };
     checked(&mut build("zeuxis"))?;
-    let bin = target.join(TARGET).join("release");
+    let bin = target.join(triple).join("release");
     let app = bin.join("zeuxis.exe");
     let bytes = fs::read(&app)?;
+    verify_machine(&bytes, NATIVE)?;
     let temp = tempfile::tempdir_in(&target)?;
     let mut candidates = vec![
         archive(&app, temp.path(), true)?,
@@ -142,7 +145,9 @@ fn package() -> Result<()> {
     fs::create_dir_all(&out)?;
     let path = out.join(SETUP);
     let mut file = tempfile::NamedTempFile::new_in(&out)?;
-    file.write_all(&fs::read(bin.join("zeuxis-setup.exe"))?)?;
+    let stub = fs::read(bin.join("zeuxis-setup.exe"))?;
+    verify_machine(&stub, NATIVE)?;
+    file.write_all(&stub)?;
     file.write_all(&best.data)?;
     file.write_all(&header)?;
     file.write_all(&(header.len() as u32).to_le_bytes())?;
@@ -163,7 +168,39 @@ fn package() -> Result<()> {
     );
     Ok(())
 }
-fn sign(dir: &Path) -> Result<()> {
+fn verify_machine(bytes: &[u8], target: Target) -> Result<()> {
+    ensure!(bytes.starts_with(b"MZ"), "Missing DOS header");
+    let offset =
+        u32::from_le_bytes(bytes.get(60..64).context("Missing PE offset")?.try_into()?) as usize;
+    let header = bytes.get(offset..).context("Invalid PE offset")?;
+    ensure!(
+        header.starts_with(b"PE\0\0") && header.get(4..6) == Some(&target.machine.to_le_bytes()),
+        "Executable does not match {}",
+        target.triple
+    );
+    Ok(())
+}
+
+fn target_for(arch: &str) -> Result<Target> {
+    match arch {
+        "x64" => Ok(X64),
+        "arm64" => Ok(ARM64),
+        _ => bail!("Unknown architecture {arch}"),
+    }
+}
+fn verify_dist(dir: &Path, target: Target) -> Result<()> {
+    let manifest = Manifest::verify(
+        target,
+        &fs::read(dir.join(target.manifest))?,
+        &fs::read(dir.join(target.signature))?,
+        &env::var("ZEUXIS_UPDATE_PUBLIC_KEY")?,
+        &env!("CARGO_PKG_VERSION").parse()?,
+    )?;
+    let bytes = fs::read(dir.join(target.setup))?;
+    manifest.verify_file(&bytes)?;
+    verify_machine(&bytes, target)
+}
+fn sign(dir: &Path, target: Target) -> Result<()> {
     let der = STANDARD.decode(
         env::var("ZEUXIS_SIGNING_KEY")
             .context("Missing base64 PKCS#8 signing key")?
@@ -176,13 +213,14 @@ fn sign(dir: &Path) -> Result<()> {
         env::var("ZEUXIS_UPDATE_PUBLIC_KEY")?.trim() == public,
         "Release key mismatch"
     );
-    let bytes = fs::read(dir.join(SETUP))?;
-    let manifest = Manifest::new(env!("CARGO_PKG_VERSION").parse()?, &bytes);
+    let bytes = fs::read(dir.join(target.setup))?;
+    let manifest = Manifest::new(target, env!("CARGO_PKG_VERSION").parse()?, &bytes);
     let body = serde_json::to_vec_pretty(&manifest)?;
     let sig = key.sign(&body);
-    Manifest::verify(&body, sig.as_ref(), &public, &manifest.version)?.verify_file(&bytes)?;
-    fs::write(dir.join(MANIFEST), body)?;
-    fs::write(dir.join(SIGNATURE), sig.as_ref())?;
+    Manifest::verify(target, &body, sig.as_ref(), &public, &manifest.version)?
+        .verify_file(&bytes)?;
+    fs::write(dir.join(target.manifest), body)?;
+    fs::write(dir.join(target.signature), sig.as_ref())?;
     Ok(())
 }
 fn print_changelog(current_only: bool) -> Result<()> {
@@ -222,7 +260,9 @@ fn main() -> Result<()> {
         [] => package(),
         [op] if op == "changelog" => print_changelog(false),
         [op, scope] if op == "changelog" && scope == "--current" => print_changelog(true),
-        [op, path] if op == "sign" => sign(Path::new(path)),
+        [op, path] if op == "sign" => sign(Path::new(path), NATIVE),
+        [op, path, arch] if op == "sign" => sign(Path::new(path), target_for(arch)?),
+        [op, path, arch] if op == "verify" => verify_dist(Path::new(path), target_for(arch)?),
         [op, path] if op == "keygen" => {
             let der = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
                 .map_err(|_| anyhow::anyhow!("Could not generate key"))?;
@@ -237,7 +277,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => bail!(
-            "Usage: zeuxis-pack [changelog [--current] | keygen <new-private-file> | sign <dist-directory>]"
+            "Usage: zeuxis-pack [changelog [--current] | keygen <new-private-file> | sign <dist-directory> [x64|arm64] | verify <dist-directory> <x64|arm64>]"
         ),
     }
 }

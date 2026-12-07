@@ -121,7 +121,8 @@ fn packaged_dialogs_install_and_uninstall() -> Result<()> {
             .unwrap()
             .parent()
             .unwrap()
-            .join("x86_64-pc-windows-msvc/release/zeuxis.exe");
+            .join(dist::NATIVE.triple)
+            .join("release/zeuxis.exe");
         assert_eq!(dist::sha256(&app), dist::sha256(&fs::read(release)?));
         assert!(links.iter().all(|p| p.exists() == keep));
         if keep {

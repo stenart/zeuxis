@@ -9,13 +9,13 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 ## Project Structure
 
-Zeuxis is a Windows 11 x64 screenshot utility. The root Rust crate in `src/` implements capture, the tray UI, encoding, and output. Start in `src/capture.rs` for frame acquisition or `src/output.rs` for saving captures. The workspace also contains `distribution/` for shared update logic, `installer/` for per-user setup, and `packaging/` for the `zeuxis-pack` release tool.
+Zeuxis is a Windows 11 x64 and ARM64 screenshot utility. The root Rust crate in `src/` implements capture, the tray UI, encoding, and output. Start in `src/capture.rs` for frame acquisition or `src/output.rs` for saving captures. The workspace also contains `distribution/` for shared update logic, `installer/` for per-user setup, and `packaging/` for the `zeuxis-pack` release tool.
 
 `native/` holds the C codec bridges, application icon, and Windows manifest. When adding UI text, update both `locales/en.json` and `locales/sv.json`. The build checks that their message IDs match.
 
 ## Build and Run
 
-Use an x64 Visual Studio developer shell with the C++ build tools, Windows SDK, and Rust's `x86_64-pc-windows-msvc` toolchain with `rust-docs`. Put the static x64 libjxl and libwebp SDKs' `bin` directories on `PATH`, or point `ZEUXIS_JXL_DIR` and `ZEUXIS_WEBP_DIR` at the SDK roots.
+Use a native Visual Studio developer shell with the C++ build tools, Windows SDK, and the matching Rust MSVC toolchain with `rust-docs`. Put the target architecture’s static libjxl and libwebp SDKs' `bin` directories on `PATH`, or point `ZEUXIS_JXL_DIR` and `ZEUXIS_WEBP_DIR` at the SDK roots.
 
 - `cargo build --release --locked` builds `target\release\zeuxis.exe`.
 - `.\target\release\zeuxis.exe` starts the tray app. Append `displays` to list detected displays.

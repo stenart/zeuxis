@@ -184,9 +184,10 @@ struct Download {
     bytes: Vec<u8>,
 }
 fn download(http: &Http, base: &str, offer: &Offer, key: &str) -> Result<Download> {
+    ensure!(offer.valid(), "Update is no longer eligible");
     let raw = http.bytes(&format!("{base}/{MANIFEST}"), 4096)?;
     let sig = http.bytes(&format!("{base}/{SIGNATURE}"), 64)?;
-    let manifest = Manifest::verify(&raw, &sig, key, &offer.version)?;
+    let manifest = Manifest::verify(zeuxis_distribution::NATIVE, &raw, &sig, key, &offer.version)?;
     let bytes = http.bytes(&format!("{base}/{SETUP}"), manifest.size)?;
     manifest.verify_file(&bytes)?;
     Ok(Download { manifest, bytes })

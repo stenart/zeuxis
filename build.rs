@@ -108,7 +108,7 @@ fn sdk(variable: &str, tool: &str, header: &str) -> PathBuf {
         .find(|dir| dir.join("include").join(header).is_file())
         .unwrap_or_else(|| {
             panic!(
-                "Set {variable} to the x64 static SDK directory containing include/{header} and lib"
+                "Set {variable} to the target architecture’s static SDK directory containing include/{header} and lib"
             )
         })
 }

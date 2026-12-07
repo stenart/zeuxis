@@ -7,7 +7,7 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Zeuxis
 
-Zeuxis is a Windows 11 x64 screenshot utility written in Rust. Open `zeuxis.exe` to start the notification-area app. Press **Ctrl+Shift+F5** to freeze the desktop and choose what to capture. Right-click its tray icon for quick actions and settings. The default destination is **Pictures\Zeuxis**.
+Zeuxis is a Windows 11 x64 and ARM64 screenshot utility written in Rust. Open `zeuxis.exe` to start the notification-area app. Press **Ctrl+Shift+F5** to freeze the desktop and choose what to capture. Right-click its tray icon for quick actions and settings. The default destination is **Pictures\Zeuxis**.
 
 | Action | Default shortcut | One-shot command |
 |---|---|---|
@@ -40,7 +40,7 @@ Add `--profile "Studio"` to use a named workflow you created in Settings. Withou
 
 ## Outputs and workflows
 
-A fresh configuration saves **Exact original + clipboard image**. Existing configurations retain their original shortcut, folder, clipboard, multi-screen, and OpenEXR settings. Select **Exact original** for a file alone. Select **Custom** to name outputs, edit encoder order, and choose sample depth, color handling, alpha handling, and encoder settings. Conventional JPEG uses the Windows Imaging Component. A transparent or FP16 source needs an appropriate alpha or depth conversion for JPEG.
+A fresh configuration saves **Exact original + clipboard image**. Existing configurations retain their original shortcut, folder, clipboard, multi-screen, and OpenEXR settings. Select **Exact original** for a file alone. Select **Custom** to name outputs, edit encoder order, and choose sample depth, color handling, alpha handling, and encoder settings. JPEG XL effort ranges from 1 to 11 for lossless encoding and from 1 to 10 for lossy encoding. The default is 3. Lossless effort 11 can take considerably longer. Conventional JPEG uses the Windows Imaging Component. A transparent or FP16 source needs an appropriate alpha or depth conversion for JPEG.
 
 The clipboard image is generated in memory. It places PNG and a 32-bit DIBV5 on the clipboard for conventional paste. Separate display captures produce one SDR desktop preview plus references to the saved originals. Encoded clipboard outputs, file lists, and path text are also available. Zeuxis identifies conversion risks for each output. You can approve the current conversion, remember its listed changes for that output, or skip it.
 
@@ -65,7 +65,7 @@ The default multi-screen policy combines compatible frames in physical desktop c
 
 ## Build and test
 
-Use an x64 Visual Studio developer shell with the C++ build tools, Windows SDK, and the Rust `x86_64-pc-windows-msvc` toolchain. The native encoder bridge requires the **static x64 SDKs** for libjxl and libwebp. This build was verified with libjxl 0.13.0 and libwebp 1.6.0.
+Use a native Visual Studio developer shell with the C++ build tools, Windows SDK, and the matching Rust MSVC toolchain (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`). The native bridge links static libjxl 0.13.0 and libwebp 1.6.0 for the selected architecture. The Windows workflow uses checksum-pinned archives and builds WebP from source on ARM64.
 
 The build finds the SDKs from their `bin` directories on `PATH`. Alternatively, set `ZEUXIS_JXL_DIR` and `ZEUXIS_WEBP_DIR` to the respective directories containing `include` and `lib`. The release executable statically links the codecs. [libjxl releases](https://github.com/libjxl/libjxl/releases) · [libwebp downloads](https://developers.google.com/speed/webp/download)
 
@@ -85,7 +85,7 @@ The clipboard ownership test uses a private window station. On a system that den
 
 ## Installation and updates
 
-Run `Zeuxis-Setup-x64.exe` for a per-user installation. The installer works offline and offers independent Start menu and Desktop shortcuts. The installed executable is `%LOCALAPPDATA%\Programs\Zeuxis\zeuxis.exe` on a default Windows profile. Uninstall from **Settings → Apps → Installed apps → Zeuxis**. The uninstaller offers to keep settings and capture numbering. Screenshots and output folders are preserved.
+Run `Zeuxis-Setup-x64.exe` or `Zeuxis-Setup-arm64.exe` for a per-user installation. The installer works offline and offers independent Start menu and Desktop shortcuts. The installed executable is `%LOCALAPPDATA%\Programs\Zeuxis\zeuxis.exe` on a default Windows profile. Uninstall from **Settings → Apps → Installed apps → Zeuxis**. The uninstaller offers to keep settings and capture numbering. Screenshots and output folders are preserved.
 
 Installed release builds check GitHub for stable releases once a day while the tray or Settings is open. Under **General**, enable or disable automatic updates or choose 6 hours, 12 hours, daily, or weekly. A focused Settings window offers **Update** and **Cancel**. Otherwise a Windows notification opens the confirmation, and the tray menu offers the available version. Confirming downloads the signed update and restarts Zeuxis after capture and editing finish. Standalone copies and builds without an update source make no automatic requests.
 
@@ -106,18 +106,18 @@ Stable `vMAJOR.MINOR.PATCH` tags on the release branch mark each release boundar
 
 ## Packaging a Windows release
 
-Use the x64 developer shell and static codec SDKs described above, with `rust-docs` installed for the Rust standard library notices. Set `SEVENZIP` to the 7-Zip executable if `7z` is unavailable on `PATH`.
+Use the native developer shell and static codec SDKs described above, with `rust-docs` installed for the Rust standard library notices. Set `SEVENZIP` to the 7-Zip executable if `7z` is unavailable on `PATH`.
 
 ```powershell
-cargo fetch --locked --target x86_64-pc-windows-msvc
+cargo fetch --locked
 cargo run --release --locked -p zeuxis-pack
 ```
 
-The packager compares BCJ2/LZMA2, BCJ/LZMA2, Brotli 11, and Zstandard 22 against the finished executable. It checks every decompression, builds the setup program with the winning decoder, and runs the packaged verifier. The output is `target\dist\Zeuxis-Setup-x64.exe`.
+The packager compares BCJ2/LZMA2, BCJ/LZMA2, Brotli 11, and Zstandard 22 against the finished executable. It checks every decompression, builds the setup program with the winning decoder, and runs the packaged verifier. The output is `target\dist\Zeuxis-Setup-x64.exe` or `target\dist\Zeuxis-Setup-arm64.exe`.
 
-The first official release needs a public GitHub repository and an Ed25519 signing key. Run `cargo run --release --locked -p zeuxis-pack -- keygen <new-private-file>` once in private storage. Save the printed public key as the GitHub Actions variable `ZEUXIS_UPDATE_PUBLIC_KEY`. Store the contents of the private file in the repository secret `ZEUXIS_SIGNING_KEY`. Keep the private key outside the checkout and reuse it for subsequent releases.
+The first official release needs a public GitHub repository and an Ed25519 signing key. Run `cargo run --release --locked -p zeuxis-pack -- keygen <new-private-file>` once in private storage. Save the printed public key as the GitHub Actions variable `ZEUXIS_UPDATE_PUBLIC_KEY`. Store the contents of the private file in the `release` environment secret `ZEUXIS_SIGNING_KEY` and limit that environment to `v*` tags. Keep the private key outside the checkout and reuse it for subsequent releases.
 
-Set the workspace version and push its matching `vMAJOR.MINOR.PATCH` tag. The Windows release workflow embeds `GITHUB_REPOSITORY`, builds and tests the app, signs the manifest, and publishes the installer, `zeuxis-update.json`, and `zeuxis-update.sig`. For local release packaging, set `ZEUXIS_RELEASE_REPO` to `owner/repo` and `ZEUXIS_UPDATE_PUBLIC_KEY` before building. `zeuxis-pack sign target/dist` uses `ZEUXIS_SIGNING_KEY` to sign the finished artifact. Local fixture tests exercise signature and digest verification before publication.
+Set the workspace version and push its matching `vMAJOR.MINOR.PATCH` tag. The Windows release workflow embeds `GITHUB_REPOSITORY`, tests and packages both native targets, signs each installer’s manifest, and fetches the staged release assets for signature and SHA-256 verification before publishing. Installed copies use the matching `zeuxis-update-<arch>.json` and `.sig`. Branch and pull-request jobs run without the signing secret. For local release packaging, set `ZEUXIS_RELEASE_REPO` to `owner/repo` and `ZEUXIS_UPDATE_PUBLIC_KEY` before building. `zeuxis-pack sign target/dist` uses `ZEUXIS_SIGNING_KEY` to sign the finished artifact. Local fixture tests exercise signature and digest verification before publication.
 
 Run `cargo test --release --locked --workspace` for the lifecycle and loopback update fixtures. The packaged-dialog test requires a clean interactive Windows account. Set `ZEUXIS_TEST_SETUP` to the absolute path of the finished installer and run `cargo test --release --locked -p zeuxis-installer --test native_setup -- --ignored --test-threads=1`.
 

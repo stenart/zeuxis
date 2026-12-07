@@ -641,6 +641,9 @@ mod tests {
             0,
         )?;
         let mut output = FileOutput::default();
+        output.encoder.jxl_effort = 10;
+        configured(&f, &output, Codec::Jxl, true, false)?;
+        output.encoder.jxl_effort = 11;
         for codec in [Codec::Png, Codec::Jxl] {
             output.depth = Depth::U16;
             let encoded = configured(&f, &output, codec, true, false)?;
@@ -649,6 +652,9 @@ mod tests {
         output.depth = Depth::Source;
         output.encoder.webp_lossless = false;
         output.encoder.jxl_lossless = false;
+        assert!(output.validate().is_err());
+        output.encoder.jxl_effort = 10;
+        output.validate()?;
         for codec in [Codec::Jpeg, Codec::WebP, Codec::Jxl] {
             assert_eq!(
                 requirements(&f, &output, codec, false)?,

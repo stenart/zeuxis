@@ -28,10 +28,24 @@ fn foreground_on(color: u32) -> u32 {
 }
 
 pub(super) fn draw_item(item: &DRAWITEMSTRUCT) {
+    // USER32 can request multiple rows while its popup is opening. Publish the
+    // background, DirectWrite label and focus indicator together for each row.
+    unsafe {
+        let mut dc = null_mut();
+        let buffer = BeginBufferedPaint(item.hDC, &item.rcItem, BPBF_TOPDOWNDIB, null(), &mut dc);
+        if buffer == 0 {
+            paint_item(item, item.hDC);
+        } else {
+            paint_item(item, dc);
+            EndBufferedPaint(buffer, 1);
+        }
+    }
+}
+
+fn paint_item(item: &DRAWITEMSTRUCT, dc: HDC) {
     let pal = COLORS_USED.get();
     let selected = item.itemState & ODS_SELECTED != 0;
     let bg = if selected { pal.accent } else { pal.surface };
-    let dc = item.hDC;
     unsafe {
         let fg = if selected && pal.contrast {
             GetSysColor(COLOR_HIGHLIGHTTEXT)

@@ -333,5 +333,10 @@ fn live_resize_destinations_and_dirty_state() -> Result<()> {
     select(&mut form, 250, 1)?;
     assert_ne!(unsafe { IsWindowEnabled(form.field(300)) }, 0);
     assert_eq!(form.draft.profiles[0], builtin);
+    form.draft.profiles[1].outputs[0].encoder.jxl_lossless = false;
+    form.draft.profiles[1].outputs[0].encoder.jxl_effort = 11;
+    let err = form.draft.profiles[1].outputs[0].validate().unwrap_err();
+    form.show_invalid(&err.to_string())?;
+    assert_eq!(unsafe { GetFocus() }, form.field(325));
     Ok(())
 }

@@ -140,6 +140,9 @@ int zx_jxl(const uint8_t *pixels, size_t size, uint32_t w, uint32_t h, int depth
     if (JxlEncoderSetColorEncoding(enc, &color) != JXL_ENC_SUCCESS)
       goto done;
   }
+  // libjxl accepts efforts 1–10 directly. Only lossless 11 needs expert mode.
+  if (lossless && effort == 11)
+    JxlEncoderAllowExpertOptions(enc);
   JxlEncoderFrameSettings *frame = JxlEncoderFrameSettingsCreate(enc, NULL);
   JxlPixelFormat format = {
       with_alpha ? 4u : 3u,

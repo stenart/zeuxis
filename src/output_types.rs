@@ -38,6 +38,11 @@ pub struct EncoderOptions {
     pub jpeg_quality: u8,
     pub jpeg_subsampling: Subsampling,
 }
+impl EncoderOptions {
+    pub fn valid_jxl_effort(&self) -> bool {
+        (1..=if self.jxl_lossless { 11 } else { 10 }).contains(&self.jxl_effort)
+    }
+}
 impl Default for EncoderOptions {
     fn default() -> Self {
         Self {
@@ -102,8 +107,8 @@ impl FileOutput {
             "WebP quality must be 0–100 and effort 0–6"
         );
         ensure!(
-            (0.01..=25.0).contains(&e.jxl_distance) && (1..=9).contains(&e.jxl_effort),
-            "JPEG XL distance must be 0.01–25 and effort 1–9"
+            (0.01..=25.0).contains(&e.jxl_distance) && e.valid_jxl_effort(),
+            "JPEG XL distance must be 0.01–25 and effort 1–11 for lossless or 1–10 for lossy"
         );
         ensure!(e.jpeg_quality <= 100, "JPEG quality must be 0–100");
         Ok(())

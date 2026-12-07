@@ -1285,7 +1285,11 @@ impl Form {
                 Codec::Jxl => {
                     self.toggle(323, "Lossless encoding", e.jxl_lossless)?;
                     self.input(324, "Lossy distance (0.01–25)", &e.jxl_distance.to_string())?;
-                    self.input(325, "Encoder effort (1–9)", &e.jxl_effort.to_string())?;
+                    self.input(
+                        325,
+                        "Encoder effort (lossless 1–11, lossy 1–10)",
+                        &e.jxl_effort.to_string(),
+                    )?;
                 }
                 Codec::Png => {
                     self.choices(
@@ -2077,7 +2081,7 @@ impl Form {
                             (Codec::WebP, 322)
                         } else if !(0.01..=25.0).contains(&enc.jxl_distance) {
                             (Codec::Jxl, 324)
-                        } else if !(1..=9).contains(&enc.jxl_effort) {
+                        } else if !enc.valid_jxl_effort() {
                             (Codec::Jxl, 325)
                         } else if enc.jpeg_quality > 100 {
                             (Codec::Jpeg, 329)
@@ -2128,6 +2132,15 @@ impl Form {
     }
     pub fn navigation(&mut self, msg: &MSG) -> bool {
         if msg.hwnd != self.window.0 && unsafe { IsChild(self.window.0, msg.hwnd) } == 0 {
+            return false;
+        }
+        // Let the open native list consume Escape and Enter before the dialog
+        // handles those keys as Cancel and OK.
+        if msg.message == WM_KEYDOWN
+            && matches!(msg.wParam as u16, VK_ESCAPE | VK_RETURN)
+            && self.fields.iter().any(|f| f.combo && f.h == msg.hwnd)
+            && unsafe { SendMessageW(msg.hwnd, CB_GETDROPPEDSTATE, 0, 0) } != 0
+        {
             return false;
         }
         if msg.message == WM_KEYDOWN && msg.wParam == usize::from(VK_ESCAPE) {
